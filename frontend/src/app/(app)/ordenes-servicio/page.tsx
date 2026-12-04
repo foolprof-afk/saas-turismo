@@ -103,10 +103,9 @@ export default function OrdenesServicioPage() {
   const [fechaHasta, setFechaHasta] = useState("");
   const [codigoOrden, setCodigoOrden] = useState("");
   const [servicio, setServicio] = useState("");
+  const [exportando, setExportando] = useState(false);
 
-  const cargar = (paginaDestino: number = page, limiteDestino: number = limit) => {
-    setLoading(true);
-    setError(null);
+  const construirParams = (paginaDestino: number, limiteDestino: number) => {
     const params = new URLSearchParams();
     if (proveedorId) params.set("proveedorId", proveedorId);
     if (fechaDesde) params.set("fechaDesde", fechaDesde);
@@ -115,8 +114,14 @@ export default function OrdenesServicioPage() {
     if (servicio) params.set("servicio", servicio);
     params.set("page", String(paginaDestino));
     params.set("limit", String(limiteDestino));
+    return params;
+  };
+
+  const cargar = (paginaDestino: number = page, limiteDestino: number = limit) => {
+    setLoading(true);
+    setError(null);
     api
-      .get<RespuestaOrdenes>(`/ordenes-servicio?${params.toString()}`)
+      .get<RespuestaOrdenes>(`/ordenes-servicio?${construirParams(paginaDestino, limiteDestino).toString()}`)
       .then((res) => {
         setOrdenes(res.data);
         setTotal(res.total);
@@ -126,6 +131,22 @@ export default function OrdenesServicioPage() {
       })
       .catch((err) => setError(err instanceof ApiError ? err.message : "No se pudieron cargar las órdenes"))
       .finally(() => setLoading(false));
+  };
+
+  // Exporta TODOS los resultados que coinciden con los filtros (no solo la página visible):
+  // vuelve a pedir al backend con un límite igual al total ya conocido, en una sola página.
+  const exportarCsv = async () => {
+    setExportando(true);
+    setError(null);
+    try {
+      const params = construirParams(1, Math.max(total, 1));
+      const res = await api.get<RespuestaOrdenes>(`/ordenes-servicio?${params.toString()}`);
+      descargarCsv(`ordenes-servicio_${new Date().toISOString().slice(0, 10)}.csv`, filasOrdenesCsv(res.data));
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "No se pudo exportar el CSV");
+    } finally {
+      setExportando(false);
+    }
   };
 
   useEffect(() => {
@@ -159,13 +180,12 @@ export default function OrdenesServicioPage() {
           </Link>
           <button
             type="button"
-            disabled={ordenes.length === 0}
-            onClick={() =>
-              descargarCsv(`ordenes-servicio_${new Date().toISOString().slice(0, 10)}.csv`, filasOrdenesCsv(ordenes))
-            }
+            disabled={total === 0 || exportando}
+            onClick={exportarCsv}
+            title="Exporta todas las órdenes que coinciden con los filtros, no solo la página visible"
             className="rounded border px-4 py-2 text-sm text-gray-700 hover:bg-gray-50 disabled:opacity-50"
           >
-            Descargar CSV
+            {exportando ? "Exportando..." : "Descargar CSV"}
           </button>
           <Link href="/ordenes-servicio/nueva" className="rounded bg-gray-900 px-4 py-2 text-sm text-white">
             Nueva orden
