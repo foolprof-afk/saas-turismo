@@ -29,6 +29,23 @@ interface OrdenServicio {
   items: OrdenServicioItem[];
 }
 
+interface TotalPorMoneda {
+  codigo: string;
+  simbolo: string;
+  total: number;
+}
+
+interface TotalesOrdenes {
+  porEstado: { estado: string; porMoneda: TotalPorMoneda[] }[];
+  general: TotalPorMoneda[];
+}
+
+interface RespuestaOrdenes {
+  data: OrdenServicio[];
+  total: number;
+  totales: TotalesOrdenes;
+}
+
 // OrdenServicio no referencia a Reserva/Pasajero directamente; cuando la orden se generó a
 // partir de una reserva, el pasajero queda precargado en "notas" como "Pasajero: ...".
 function extraerPasajero(notas: string | null): string | null {
@@ -72,6 +89,10 @@ function filasOrdenesCsv(ordenes: OrdenServicio[]) {
 
 export default function OrdenesServicioPage() {
   const [ordenes, setOrdenes] = useState<OrdenServicio[]>([]);
+  const [total, setTotal] = useState(0);
+  const [totales, setTotales] = useState<TotalesOrdenes | null>(null);
+  const [page, setPage] = useState(1);
+  const [limit, setLimit] = useState(20);
   const [proveedores, setProveedores] = useState<Opcion[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -83,7 +104,7 @@ export default function OrdenesServicioPage() {
   const [codigoOrden, setCodigoOrden] = useState("");
   const [servicio, setServicio] = useState("");
 
-  const cargar = () => {
+  const cargar = (paginaDestino: number = page, limiteDestino: number = limit) => {
     setLoading(true);
     setError(null);
     const params = new URLSearchParams();
@@ -92,17 +113,24 @@ export default function OrdenesServicioPage() {
     if (fechaHasta) params.set("fechaHasta", fechaHasta);
     if (codigoOrden) params.set("codigoOrden", codigoOrden);
     if (servicio) params.set("servicio", servicio);
-    params.set("limit", "200");
+    params.set("page", String(paginaDestino));
+    params.set("limit", String(limiteDestino));
     api
-      .get<OrdenServicio[]>(`/ordenes-servicio?${params.toString()}`)
-      .then(setOrdenes)
+      .get<RespuestaOrdenes>(`/ordenes-servicio?${params.toString()}`)
+      .then((res) => {
+        setOrdenes(res.data);
+        setTotal(res.total);
+        setTotales(res.totales);
+        setPage(paginaDestino);
+        setLimit(limiteDestino);
+      })
       .catch((err) => setError(err instanceof ApiError ? err.message : "No se pudieron cargar las órdenes"))
       .finally(() => setLoading(false));
   };
 
   useEffect(() => {
     api.get<Opcion[]>("/proveedores").then(setProveedores).catch(() => null);
-    cargar();
+    cargar(1);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -113,7 +141,7 @@ export default function OrdenesServicioPage() {
     try {
       const endpoint = orden.estado === "PAGADA" ? "despagar" : "pagar";
       await api.patch(`/ordenes-servicio/${orden.id}/${endpoint}`);
-      cargar();
+      cargar(page);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "No se pudo actualizar el estado de pago");
     } finally {
@@ -151,7 +179,7 @@ export default function OrdenesServicioPage() {
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          cargar();
+          cargar(1);
         }}
         className="flex flex-wrap items-end gap-3 rounded-lg border bg-white p-4"
       >
@@ -216,6 +244,42 @@ export default function OrdenesServicioPage() {
       </form>
 
       {error && <p className="text-sm text-red-600">{error}</p>}
+
+      {totales && (
+        <div>
+          <p className="mb-2 text-xs text-gray-500">
+            Totales según los filtros seleccionados (para cuadres de dinero con proveedores).
+          </p>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            {totales.porEstado.map((t) => (
+              <div key={t.estado} className="rounded-lg border bg-white p-4">
+                <p className="text-xs font-medium uppercase text-gray-500">{t.estado}</p>
+                {t.porMoneda.length === 0 ? (
+                  <p className="mt-1 text-sm text-gray-400">-</p>
+                ) : (
+                  t.porMoneda.map((m) => (
+                    <p key={m.codigo} className="mt-1 text-lg font-semibold">
+                      {m.simbolo} {formatMonto(m.total)} <span className="text-xs font-normal text-gray-400">{m.codigo}</span>
+                    </p>
+                  ))
+                )}
+              </div>
+            ))}
+            <div className="rounded-lg border bg-gray-900 p-4 text-white">
+              <p className="text-xs font-medium uppercase text-gray-300">Total general (sin anuladas)</p>
+              {totales.general.length === 0 ? (
+                <p className="mt-1 text-sm text-gray-300">-</p>
+              ) : (
+                totales.general.map((m) => (
+                  <p key={m.codigo} className="mt-1 text-lg font-semibold">
+                    {m.simbolo} {formatMonto(m.total)} <span className="text-xs font-normal text-gray-300">{m.codigo}</span>
+                  </p>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       <div className="overflow-x-auto rounded-lg border bg-white">
         <table className="w-full min-w-[640px] text-sm">
@@ -287,6 +351,44 @@ export default function OrdenesServicioPage() {
             ))}
           </tbody>
         </table>
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-3 text-sm text-gray-600">
+        <div className="flex items-center gap-2">
+          <span>Mostrar</span>
+          <select
+            value={limit}
+            onChange={(e) => cargar(1, Number(e.target.value))}
+            disabled={loading}
+            className="rounded border px-2 py-1 text-sm"
+          >
+            <option value={20}>20</option>
+            <option value={30}>30</option>
+          </select>
+          <span>por página</span>
+        </div>
+        <div className="flex items-center gap-3">
+          <span>
+            {total === 0 ? "0 resultados" : `${(page - 1) * limit + 1}–${Math.min(page * limit, total)} de ${total}`}
+          </span>
+          <button
+            type="button"
+            onClick={() => cargar(page - 1)}
+            disabled={page <= 1 || loading}
+            className="rounded border px-3 py-1 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            Anterior
+          </button>
+          <span>Página {page} de {Math.max(1, Math.ceil(total / limit))}</span>
+          <button
+            type="button"
+            onClick={() => cargar(page + 1)}
+            disabled={page * limit >= total || loading}
+            className="rounded border px-3 py-1 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            Siguiente
+          </button>
+        </div>
       </div>
     </div>
   );

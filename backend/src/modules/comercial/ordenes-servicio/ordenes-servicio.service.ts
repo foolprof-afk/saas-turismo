@@ -24,34 +24,90 @@ const INCLUDE_ORDEN = {
 export class OrdenesServicioService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async findAll(agenciaId: string, filtros: FiltrosOrdenServicioDto) {
-    const where: Prisma.OrdenServicioWhereInput = { agenciaId };
-    if (filtros.proveedorId) where.proveedorId = filtros.proveedorId;
-    if (filtros.codigoOrden) where.codigoOrden = { contains: filtros.codigoOrden, mode: 'insensitive' };
-    if (filtros.fechaDesde || filtros.fechaHasta || filtros.servicio) {
-      where.items = {
-        some: {
-          ...(filtros.fechaDesde || filtros.fechaHasta
-            ? {
-                fechaServicio: {
-                  ...(filtros.fechaDesde ? { gte: new Date(filtros.fechaDesde) } : {}),
-                  // Se agrega T23:59:59.999 para que fechaHasta incluya todo el día, no solo su
-                  // medianoche (new Date("YYYY-MM-DD") sin hora cae en las 00:00).
-                  ...(filtros.fechaHasta ? { lte: new Date(`${filtros.fechaHasta}T23:59:59.999`) } : {}),
-                },
-              }
-            : {}),
-          ...(filtros.servicio ? { servicio: { nombre: { contains: filtros.servicio, mode: 'insensitive' } } } : {}),
+  /**
+   * Cada condición se agrega como un elemento independiente de AND (en vez de combinarlas todas
+   * dentro de un único items.some) para que fechaDesde/fechaHasta y servicio puedan cumplirse con
+   * items DISTINTOS de la misma orden. Ej: una orden con "Transporte" el día 5 y "Tour" el día 10
+   * debe matchear fechaDesde=10 + servicio="Transporte" aunque ningún item individual cumpla
+   * ambas condiciones a la vez.
+   */
+  private construirWhere(agenciaId: string, filtros: FiltrosOrdenServicioDto): Prisma.OrdenServicioWhereInput {
+    const condiciones: Prisma.OrdenServicioWhereInput[] = [{ agenciaId }];
+    if (filtros.proveedorId) condiciones.push({ proveedorId: filtros.proveedorId });
+    if (filtros.codigoOrden) condiciones.push({ codigoOrden: { contains: filtros.codigoOrden, mode: 'insensitive' } });
+    if (filtros.fechaDesde || filtros.fechaHasta) {
+      condiciones.push({
+        items: {
+          some: {
+            fechaServicio: {
+              ...(filtros.fechaDesde ? { gte: new Date(filtros.fechaDesde) } : {}),
+              // Se agrega T23:59:59.999 para que fechaHasta incluya todo el día, no solo su
+              // medianoche (new Date("YYYY-MM-DD") sin hora cae en las 00:00).
+              ...(filtros.fechaHasta ? { lte: new Date(`${filtros.fechaHasta}T23:59:59.999`) } : {}),
+            },
+          },
         },
-      };
+      });
     }
-    return this.prisma.ordenServicio.findMany({
-      where,
-      include: INCLUDE_ORDEN,
-      skip: filtros.skip,
-      take: filtros.limit,
-      orderBy: { fechaEmision: 'desc' },
-    });
+    if (filtros.servicio) {
+      condiciones.push({ items: { some: { servicio: { nombre: { contains: filtros.servicio, mode: 'insensitive' } } } } });
+    }
+    return { AND: condiciones };
+  }
+
+  /**
+   * Suma cantidad*precioCosto agrupado por moneda, por estado y en general (para cuadres de
+   * dinero con proveedores). El general EXCLUYE las órdenes ANULADAS: no representan dinero
+   * realmente comprometido. Se calcula sobre TODAS las órdenes que matchean los filtros, no solo
+   * la página actual, para que el total sea correcto sin importar la paginación.
+   */
+  private calcularTotales(
+    ordenes: { estado: string; items: { cantidad: number; precioCosto: Prisma.Decimal; moneda: { codigo: string; simbolo: string } }[] }[],
+  ) {
+    type PorMoneda = Map<string, { codigo: string; simbolo: string; total: number }>;
+    const sumar = (mapa: PorMoneda, items: (typeof ordenes)[number]['items']) => {
+      for (const item of items) {
+        const entry = mapa.get(item.moneda.codigo) ?? { codigo: item.moneda.codigo, simbolo: item.moneda.simbolo, total: 0 };
+        entry.total += Number(item.precioCosto) * item.cantidad;
+        mapa.set(item.moneda.codigo, entry);
+      }
+    };
+
+    const porEstadoMapa = new Map<string, PorMoneda>();
+    const generalMapa: PorMoneda = new Map();
+    for (const orden of ordenes) {
+      const estadoMapa = porEstadoMapa.get(orden.estado) ?? new Map();
+      sumar(estadoMapa, orden.items);
+      porEstadoMapa.set(orden.estado, estadoMapa);
+      if (orden.estado !== 'ANULADA') sumar(generalMapa, orden.items);
+    }
+
+    return {
+      porEstado: Array.from(porEstadoMapa.entries()).map(([estado, mapa]) => ({
+        estado,
+        porMoneda: Array.from(mapa.values()),
+      })),
+      general: Array.from(generalMapa.values()),
+    };
+  }
+
+  async findAll(agenciaId: string, filtros: FiltrosOrdenServicioDto) {
+    const where = this.construirWhere(agenciaId, filtros);
+    const [data, total, paraTotales] = await Promise.all([
+      this.prisma.ordenServicio.findMany({
+        where,
+        include: INCLUDE_ORDEN,
+        skip: filtros.skip,
+        take: filtros.limit,
+        orderBy: { fechaEmision: 'desc' },
+      }),
+      this.prisma.ordenServicio.count({ where }),
+      this.prisma.ordenServicio.findMany({
+        where,
+        select: { estado: true, items: { select: { cantidad: true, precioCosto: true, moneda: { select: { codigo: true, simbolo: true } } } } },
+      }),
+    ]);
+    return { data, total, totales: this.calcularTotales(paraTotales) };
   }
 
   async findOne(agenciaId: string, id: string) {
