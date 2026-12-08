@@ -68,23 +68,29 @@ function primerDiaSemana(anio: number, mes: number): number {
 
 function EntradaCard({
   entrada,
+  mostrarServicios,
   onClick,
 }: {
   entrada: CalendarioEntrada;
+  mostrarServicios: boolean;
   onClick: () => void;
 }) {
+  const principal = mostrarServicios
+    ? entrada.servicios.length > 0
+      ? entrada.servicios.join(", ")
+      : "(sin servicios)"
+    : entrada.clienteNombre;
+  const secundario = mostrarServicios ? entrada.clienteNombre : entrada.servicios.join(", ");
   return (
     <li
       onClick={onClick}
       className={`cursor-pointer rounded border p-3 text-sm hover:shadow-sm ${colorEntrada(entrada)}`}
     >
       <div className="flex items-center justify-between gap-2">
-        <span className="font-medium">{entrada.clienteNombre}</span>
+        <span className="font-medium">{principal}</span>
         <span className="whitespace-nowrap rounded-full bg-white/70 px-2 py-0.5 text-xs">{entrada.estado}</span>
       </div>
-      {entrada.servicios.length > 0 && (
-        <p className="mt-1 text-xs text-gray-600">{entrada.servicios.join(", ")}</p>
-      )}
+      {secundario && <p className="mt-1 text-xs text-gray-600">{secundario}</p>}
       <p className="mt-0.5 font-mono text-xs text-gray-400">{entrada.codigoReserva}</p>
     </li>
   );
@@ -95,6 +101,7 @@ export default function CalendarioReservasPage() {
   const hoy = new Date();
 
   const [vista, setVista] = useState<"mes" | "dia">("mes");
+  const [mostrarServicios, setMostrarServicios] = useState(false);
   const [anio, setAnio] = useState(hoy.getFullYear());
   const [mes, setMes] = useState(hoy.getMonth() + 1);
   const [fechaDia, setFechaDia] = useState(hoyLocal());
@@ -181,6 +188,13 @@ export default function CalendarioReservasPage() {
             className={`rounded px-3 py-1.5 text-sm font-medium ${vista === "dia" ? "bg-gray-900 text-white" : "border text-gray-700"}`}
           >
             Día
+          </button>
+          <button
+            onClick={() => setMostrarServicios((v) => !v)}
+            title="Alterna entre ver el nombre del cliente o los servicios contratados en cada reserva"
+            className={`rounded px-3 py-1.5 text-sm font-medium ${mostrarServicios ? "bg-gray-900 text-white" : "border text-gray-700"}`}
+          >
+            {mostrarServicios ? "Ver clientes" : "Ver servicios"}
           </button>
         </div>
       </div>
@@ -272,10 +286,10 @@ export default function CalendarioReservasPage() {
                       <button
                         key={e.reservaId}
                         onClick={() => irAReserva(e.reservaId)}
-                        title={`${e.clienteNombre} — ${e.servicios.join(", ")}`}
+                        title={`${e.clienteNombre} — ${e.servicios.join(", ") || "(sin servicios)"}`}
                         className={`block w-full truncate rounded border px-1 py-0.5 text-left text-[11px] ${colorEntrada(e)}`}
                       >
-                        {e.clienteNombre}
+                        {mostrarServicios ? e.servicios.join(", ") || "(sin servicios)" : e.clienteNombre}
                       </button>
                     ))}
                     {restantes > 0 && (
@@ -302,7 +316,12 @@ export default function CalendarioReservasPage() {
           {diaEntradasVista.length === 0 && <p className="text-sm text-gray-400">Sin reservas este día</p>}
           <ul className="space-y-2">
             {diaEntradasVista.map((e) => (
-              <EntradaCard key={e.reservaId} entrada={e} onClick={() => irAReserva(e.reservaId)} />
+              <EntradaCard
+                key={e.reservaId}
+                entrada={e}
+                mostrarServicios={mostrarServicios}
+                onClick={() => irAReserva(e.reservaId)}
+              />
             ))}
           </ul>
         </div>
@@ -319,7 +338,12 @@ export default function CalendarioReservasPage() {
             </div>
             <ul className="space-y-2">
               {diaModalEntradas.map((e) => (
-                <EntradaCard key={e.reservaId} entrada={e} onClick={() => irAReserva(e.reservaId)} />
+                <EntradaCard
+                key={e.reservaId}
+                entrada={e}
+                mostrarServicios={mostrarServicios}
+                onClick={() => irAReserva(e.reservaId)}
+              />
               ))}
             </ul>
           </div>
