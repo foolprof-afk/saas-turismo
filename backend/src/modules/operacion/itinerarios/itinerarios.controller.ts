@@ -9,13 +9,22 @@ export class ItinerariosController {
   constructor(private readonly itinerariosService: ItinerariosService) {}
 
   @Get()
-  findPorFecha(
+  findPorRangoFecha(
     @CurrentUser() user: AuthenticatedUser,
-    @Query('fecha') fecha: string,
+    @Query('fechaDesde') fechaDesde: string,
+    @Query('fechaHasta') fechaHasta: string,
     @Query('usuarioIds') usuarioIds?: string,
+    @Query('servicio') servicio?: string,
   ) {
     const vendedorIds = usuarioIds ? usuarioIds.split(',').filter(Boolean) : undefined;
-    return this.itinerariosService.findPorFecha(user.agenciaId, fecha ?? new Date().toISOString(), vendedorIds);
+    const hoy = new Date().toISOString();
+    return this.itinerariosService.findPorRangoFecha(
+      user.agenciaId,
+      fechaDesde ?? hoy,
+      fechaHasta ?? fechaDesde ?? hoy,
+      vendedorIds,
+      servicio,
+    );
   }
 
   @Get('reserva/:reservaId')
