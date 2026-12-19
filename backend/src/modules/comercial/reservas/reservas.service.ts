@@ -344,6 +344,45 @@ export class ReservasService {
       orderBy: { fecha: 'asc' },
     });
 
+    // Reserva y OrdenServicio son modelos independientes (no hay FK entre ellos, ver schema.prisma
+    // §COMPRAS): la única forma de saber si algún servicio de la reserva ya fue pedido a un
+    // proveedor es cruzando servicioId + fecha dentro de la misma agencia, igual que hace
+    // OrdenesServicioService.calendario en sentido inverso. Es una correlación heurística (podría
+    // dar falso positivo si dos reservas distintas comparten el mismo servicio el mismo día), pero
+    // es la única señal disponible sin agregar una FK nueva.
+    const servicioIds = [...new Set(dias.flatMap((dia) => dia.servicios.map((s) => s.servicioId)))];
+    const ordenesDelMes = servicioIds.length
+      ? await this.prisma.ordenServicioItem.findMany({
+          where: {
+            servicioId: { in: servicioIds },
+            fechaServicio: { gte: inicioMes, lt: finMes },
+            ordenServicio: { agenciaId, estado: { not: 'ANULADA' } },
+          },
+          include: { ordenServicio: { include: { proveedor: true } } },
+        })
+      : [];
+    const proveedoresPorClave = new Map<string, Set<string>>();
+    for (const item of ordenesDelMes) {
+      const clave = `${item.servicioId}_${item.fechaServicio.toISOString().slice(0, 10)}`;
+      if (!proveedoresPorClave.has(clave)) proveedoresPorClave.set(clave, new Set());
+      proveedoresPorClave.get(clave)!.add(item.ordenServicio.proveedor.nombre);
+    }
+    // El match servicio+fecha se hace línea por línea, pero se agrega por reservaId: si cualquier
+    // servicio de la reserva (en cualquiera de sus días) ya tiene orden a un proveedor, esa
+    // reserva se muestra como asignada en TODAS sus entradas del calendario, no solo en el día
+    // puntual que matcheó (no importa en cuál de sus varios servicios esté la orden).
+    const proveedoresPorReserva = new Map<string, Set<string>>();
+    for (const dia of dias) {
+      const reservaId = dia.itinerario.reserva.id;
+      const claveDia = dia.fecha.toISOString().slice(0, 10);
+      for (const s of dia.servicios) {
+        const encontrados = proveedoresPorClave.get(`${s.servicioId}_${claveDia}`);
+        if (!encontrados) continue;
+        if (!proveedoresPorReserva.has(reservaId)) proveedoresPorReserva.set(reservaId, new Set());
+        encontrados.forEach((p) => proveedoresPorReserva.get(reservaId)!.add(p));
+      }
+    }
+
     return dias.map((dia) => {
       const reserva = dia.itinerario.reserva;
       const responsable = reserva.pasajeros.find((p) => p.esResponsable);
@@ -363,6 +402,7 @@ export class ReservasService {
             ? 'PENDIENTE_SALDO'
             : 'PAGADO'
           : null;
+      const proveedores = proveedoresPorReserva.get(reserva.id) ?? new Set<string>();
       return {
         fecha: dia.fecha,
         reservaId: reserva.id,
@@ -371,6 +411,9 @@ export class ReservasService {
         estadoPago,
         clienteNombre: responsable?.nombre ?? reserva.cliente.nombre,
         servicios: dia.servicios.map((s) => s.servicio.nombre),
+        // Proveedor(es) a quien ya se le emitió una orden de servicio para este día (ver
+        // correlación heurística arriba). Vacío = aún no se ha pedido a ningún proveedor.
+        proveedores: [...proveedores],
       };
     });
   }

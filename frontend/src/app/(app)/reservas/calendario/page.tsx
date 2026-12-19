@@ -14,6 +14,9 @@ interface CalendarioEntrada {
   estadoPago: "PAGADO" | "PENDIENTE_SALDO" | null;
   clienteNombre: string;
   servicios: string[];
+  // Proveedor(es) a quien ya se le emitió una orden de servicio para algún servicio de este día
+  // (ver ReservasService.calendario). Vacío = ningún servicio de este día tiene orden todavía.
+  proveedores: string[];
 }
 
 const MESES = [
@@ -92,6 +95,11 @@ function EntradaCard({
       </div>
       {secundario && <p className="mt-1 text-xs text-gray-600">{secundario}</p>}
       <p className="mt-0.5 font-mono text-xs text-gray-400">{entrada.codigoReserva}</p>
+      {entrada.proveedores.length > 0 && (
+        <p className="mt-1 text-xs font-medium text-emerald-700">
+          Proveedor: {entrada.proveedores.join(", ")}
+        </p>
+      )}
     </li>
   );
 }
@@ -286,7 +294,9 @@ export default function CalendarioReservasPage() {
                       <button
                         key={e.reservaId}
                         onClick={() => irAReserva(e.reservaId)}
-                        title={`${e.clienteNombre} — ${e.servicios.join(", ") || "(sin servicios)"}`}
+                        title={`${e.clienteNombre} — ${e.servicios.join(", ") || "(sin servicios)"}${
+                          e.proveedores.length > 0 ? ` — Proveedor: ${e.proveedores.join(", ")}` : ""
+                        }`}
                         className={`block w-full truncate rounded border px-1 py-0.5 text-left text-[11px] ${colorEntrada(e)}`}
                       >
                         {mostrarServicios ? e.servicios.join(", ") || "(sin servicios)" : e.clienteNombre}
