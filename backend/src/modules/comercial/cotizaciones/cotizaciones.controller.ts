@@ -5,6 +5,7 @@ import { Roles } from '../../../common/decorators/roles.decorator';
 import { CurrentUser, AuthenticatedUser } from '../../../common/decorators/current-user.decorator';
 import { CotizacionesService } from './cotizaciones.service';
 import { CreateCotizacionDto } from './dto/create-cotizacion.dto';
+import { SimularCotizacionDto } from './dto/simular-cotizacion.dto';
 import { UpdateCotizacionDto } from './dto/update-cotizacion.dto';
 import { FiltrosCotizacionDto } from './dto/filtros-cotizacion.dto';
 
@@ -36,6 +37,15 @@ export class CotizacionesController {
   @Roles('admin', 'vendedor', 'catalogo_web')
   create(@CurrentUser() user: AuthenticatedUser, @Body() dto: CreateCotizacionDto) {
     return this.cotizacionesService.create(user.agenciaId, user.userId, user, dto);
+  }
+
+  // Solo lectura: no crea ningún registro (ver CotizacionesService.simularPrecio). Habilitado
+  // también para 'catalogo_web' porque es el rol pensado para un agente GPT/OpenClaw de solo
+  // consulta (docs/ai-integration/AI_INTEGRATION_PLAN.md, gap "simulación de precio").
+  @Post('simular')
+  @Roles('admin', 'vendedor', 'catalogo_web')
+  simular(@CurrentUser() user: AuthenticatedUser, @Body() dto: SimularCotizacionDto) {
+    return this.cotizacionesService.simularPrecio(user.agenciaId, user, dto);
   }
 
   @Patch(':id')

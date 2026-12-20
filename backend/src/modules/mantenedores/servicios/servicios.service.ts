@@ -41,9 +41,26 @@ export class ServiciosService {
     return { agenciaId };
   }
 
-  findAll(agenciaId: string, skip = 0, take = 20, rol?: string) {
+  /**
+   * Búsqueda libre (gap G1 de docs/ai-integration, `search_services`): coincidencia
+   * case-insensitive en `nombre`/`descripcion`, o coincidencia exacta de algún elemento de
+   * `palabrasClave`. Se combina con `whereCatalogo` vía AND, nunca la reemplaza.
+   */
+  private whereBusqueda(q?: string): Prisma.ServicioWhereInput {
+    if (!q?.trim()) return {};
+    const termino = q.trim();
+    return {
+      OR: [
+        { nombre: { contains: termino, mode: 'insensitive' } },
+        { descripcion: { contains: termino, mode: 'insensitive' } },
+        { palabrasClave: { has: termino } },
+      ],
+    };
+  }
+
+  findAll(agenciaId: string, skip = 0, take = 20, rol?: string, q?: string) {
     return this.prisma.servicio.findMany({
-      where: this.whereCatalogo(agenciaId, rol),
+      where: { AND: [this.whereCatalogo(agenciaId, rol), this.whereBusqueda(q)] },
       include: {
         proveedor: true,
         tipoServicio: true,

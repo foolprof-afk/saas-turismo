@@ -5,6 +5,7 @@ import { PrismaService } from '../../../prisma/prisma.service';
 import { ReservasService } from '../reservas/reservas.service';
 import { TipoPasajeroDto } from '../reservas/dto/create-reserva.dto';
 import { CreateCotizacionDto } from './dto/create-cotizacion.dto';
+import { SimularCotizacionDto } from './dto/simular-cotizacion.dto';
 import { UpdateCotizacionDto } from './dto/update-cotizacion.dto';
 import { resolverVendedorIdsPermitidos } from '../../../common/utils/visibilidad.util';
 import { AuthenticatedUser } from '../../../common/decorators/current-user.decorator';
@@ -212,6 +213,64 @@ export class CotizacionesService {
       });
     }
     return itemsData;
+  }
+
+  /**
+   * Simulación de precio de solo lectura (gap "simulación de precio" /
+   * `get_service_price` en docs/ai-integration/AI_INTEGRATION_PLAN.md §3): calcula el total de
+   * una posible cotización reutilizando resolverListaPrecio/resolverMoneda/construirItems, sin
+   * crear ningún registro en la base de datos. Pensado para que un agente (GPT/OpenClaw)
+   * consulte un precio real antes de que el vendedor decida crear la cotización de verdad.
+   */
+  async simularPrecio(agenciaId: string, user: AuthenticatedUser, dto: SimularCotizacionDto) {
+    const listaPrecio = await this.resolverListaPrecio(agenciaId, user, dto.listaPrecioId);
+    const monedaPresentacion = await this.resolverMoneda(agenciaId, dto.monedaId);
+    const factor = 1 + (listaPrecio ? Number(listaPrecio.porcentajeAdicional) : 0) / 100;
+    const itemsData = await this.construirItems(
+      agenciaId,
+      dto.items,
+      factor,
+      dto.cantidadPersonas,
+      new Date(dto.fechaServicio),
+    );
+
+    const servicios = await this.prisma.servicio.findMany({
+      where: { id: { in: itemsData.map((item) => item.servicioId) }, agenciaId },
+      include: { moneda: true },
+    });
+    const serviciosPorId = new Map(servicios.map((servicio) => [servicio.id, servicio]));
+
+    const items = itemsData.map((item) => {
+      const servicio = serviciosPorId.get(item.servicioId);
+      const subtotal = item.precioUnitario * item.cantidad;
+      const subtotalConvertido =
+        monedaPresentacion && servicio
+          ? convertirMonto(subtotal, Number(servicio.moneda.tasaCambio), Number(monedaPresentacion.tasaCambio))
+          : null;
+      return {
+        servicioId: item.servicioId,
+        servicioNombre: servicio?.nombre ?? null,
+        fecha: item.fecha,
+        cantidad: item.cantidad,
+        precioUnitario: item.precioUnitario,
+        moneda: servicio ? { codigo: servicio.moneda.codigo, simbolo: servicio.moneda.simbolo } : null,
+        subtotal,
+        subtotalConvertido,
+      };
+    });
+
+    const total = items.reduce((acc, item) => acc + (item.subtotalConvertido ?? item.subtotal), 0);
+
+    return {
+      items,
+      moneda: monedaPresentacion
+        ? { id: monedaPresentacion.id, codigo: monedaPresentacion.codigo, simbolo: monedaPresentacion.simbolo }
+        : null,
+      total,
+      nota:
+        'Simulación de solo lectura: no crea ninguna cotización ni reserva. El precio final puede ' +
+        'cambiar si cambia precioBase o la lista de precios antes de crear la cotización real.',
+    };
   }
 
   async create(agenciaId: string, vendedorId: string, user: AuthenticatedUser, dto: CreateCotizacionDto) {
