@@ -6,6 +6,13 @@ import Link from "next/link";
 import { api, ApiError } from "@/lib/api";
 import { hoyLocal } from "@/lib/fecha";
 
+interface CalendarioServicio {
+  nombre: string;
+  // Proveedor(es) a quien ya se le emitió una orden de servicio para este servicio puntual (ver
+  // ReservasService.calendario). null = este servicio aún no tiene orden de servicio asociada.
+  proveedor: string | null;
+}
+
 interface CalendarioEntrada {
   fecha: string;
   reservaId: string;
@@ -13,10 +20,11 @@ interface CalendarioEntrada {
   estado: string;
   estadoPago: "PAGADO" | "PENDIENTE_SALDO" | null;
   clienteNombre: string;
-  servicios: string[];
-  // Proveedor(es) a quien ya se le emitió una orden de servicio para algún servicio de este día
-  // (ver ReservasService.calendario). Vacío = ningún servicio de este día tiene orden todavía.
-  proveedores: string[];
+  servicios: CalendarioServicio[];
+}
+
+function nombresServicios(servicios: CalendarioServicio[]): string {
+  return servicios.map((s) => s.nombre).join(", ");
 }
 
 const MESES = [
@@ -80,10 +88,10 @@ function EntradaCard({
 }) {
   const principal = mostrarServicios
     ? entrada.servicios.length > 0
-      ? entrada.servicios.join(", ")
+      ? nombresServicios(entrada.servicios)
       : "(sin servicios)"
     : entrada.clienteNombre;
-  const secundario = mostrarServicios ? entrada.clienteNombre : entrada.servicios.join(", ");
+  const secundario = mostrarServicios ? entrada.clienteNombre : nombresServicios(entrada.servicios);
   return (
     <li
       onClick={onClick}
@@ -95,10 +103,18 @@ function EntradaCard({
       </div>
       {secundario && <p className="mt-1 text-xs text-gray-600">{secundario}</p>}
       <p className="mt-0.5 font-mono text-xs text-gray-400">{entrada.codigoReserva}</p>
-      {entrada.proveedores.length > 0 && (
-        <p className="mt-1 text-xs font-medium text-emerald-700">
-          Proveedor: {entrada.proveedores.join(", ")}
-        </p>
+      {/* Proveedor/orden de servicio por cada servicio puntual, no agregado a nivel de reserva:
+          una reserva con varios servicios puede tener orden para solo algunos de ellos. */}
+      {entrada.servicios.some((s) => s.proveedor) && (
+        <ul className="mt-1 space-y-0.5">
+          {entrada.servicios
+            .filter((s) => s.proveedor)
+            .map((s) => (
+              <li key={s.nombre} className="text-xs font-medium text-emerald-700">
+                {s.nombre} — Proveedor: {s.proveedor} (Orden de servicio)
+              </li>
+            ))}
+        </ul>
       )}
     </li>
   );
@@ -294,12 +310,17 @@ export default function CalendarioReservasPage() {
                       <button
                         key={e.reservaId}
                         onClick={() => irAReserva(e.reservaId)}
-                        title={`${e.clienteNombre} — ${e.servicios.join(", ") || "(sin servicios)"}${
-                          e.proveedores.length > 0 ? ` — Proveedor: ${e.proveedores.join(", ")}` : ""
+                        title={`${e.clienteNombre} — ${nombresServicios(e.servicios) || "(sin servicios)"}${
+                          e.servicios.some((s) => s.proveedor)
+                            ? ` — ${e.servicios
+                                .filter((s) => s.proveedor)
+                                .map((s) => `${s.nombre}: ${s.proveedor}`)
+                                .join(", ")}`
+                            : ""
                         }`}
                         className={`block w-full truncate rounded border px-1 py-0.5 text-left text-[11px] ${colorEntrada(e)}`}
                       >
-                        {mostrarServicios ? e.servicios.join(", ") || "(sin servicios)" : e.clienteNombre}
+                        {mostrarServicios ? nombresServicios(e.servicios) || "(sin servicios)" : e.clienteNombre}
                       </button>
                     ))}
                     {restantes > 0 && (

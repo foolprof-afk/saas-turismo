@@ -361,26 +361,16 @@ export class ReservasService {
           include: { ordenServicio: { include: { proveedor: true } } },
         })
       : [];
+    // El match es por servicioId + fecha exacta: una orden de servicio puede agrupar uno o varios
+    // servicios (un OrdenServicioItem por cada uno), así que cada línea de servicio del itinerario
+    // se marca de forma independiente con el proveedor de su propia orden, sin contagiar ese
+    // estado a los demás servicios de la misma reserva (una reserva con 3 servicios puede tener
+    // orden para solo 1 de ellos, y así debe mostrarse en el calendario).
     const proveedoresPorClave = new Map<string, Set<string>>();
     for (const item of ordenesDelMes) {
       const clave = `${item.servicioId}_${item.fechaServicio.toISOString().slice(0, 10)}`;
       if (!proveedoresPorClave.has(clave)) proveedoresPorClave.set(clave, new Set());
       proveedoresPorClave.get(clave)!.add(item.ordenServicio.proveedor.nombre);
-    }
-    // El match servicio+fecha se hace línea por línea, pero se agrega por reservaId: si cualquier
-    // servicio de la reserva (en cualquiera de sus días) ya tiene orden a un proveedor, esa
-    // reserva se muestra como asignada en TODAS sus entradas del calendario, no solo en el día
-    // puntual que matcheó (no importa en cuál de sus varios servicios esté la orden).
-    const proveedoresPorReserva = new Map<string, Set<string>>();
-    for (const dia of dias) {
-      const reservaId = dia.itinerario.reserva.id;
-      const claveDia = dia.fecha.toISOString().slice(0, 10);
-      for (const s of dia.servicios) {
-        const encontrados = proveedoresPorClave.get(`${s.servicioId}_${claveDia}`);
-        if (!encontrados) continue;
-        if (!proveedoresPorReserva.has(reservaId)) proveedoresPorReserva.set(reservaId, new Set());
-        encontrados.forEach((p) => proveedoresPorReserva.get(reservaId)!.add(p));
-      }
     }
 
     return dias.map((dia) => {
@@ -402,7 +392,7 @@ export class ReservasService {
             ? 'PENDIENTE_SALDO'
             : 'PAGADO'
           : null;
-      const proveedores = proveedoresPorReserva.get(reserva.id) ?? new Set<string>();
+      const claveDia = dia.fecha.toISOString().slice(0, 10);
       return {
         fecha: dia.fecha,
         reservaId: reserva.id,
@@ -410,10 +400,16 @@ export class ReservasService {
         estado: reserva.estado,
         estadoPago,
         clienteNombre: responsable?.nombre ?? reserva.cliente.nombre,
-        servicios: dia.servicios.map((s) => s.servicio.nombre),
-        // Proveedor(es) a quien ya se le emitió una orden de servicio para este día (ver
-        // correlación heurística arriba). Vacío = aún no se ha pedido a ningún proveedor.
-        proveedores: [...proveedores],
+        // Cada servicio del día trae su propio proveedor (si ya tiene una orden de servicio
+        // asociada a ese servicio+fecha puntual; ver correlación heurística arriba). `proveedor:
+        // null` = ese servicio en particular aún no se ha pedido a ningún proveedor.
+        servicios: dia.servicios.map((s) => {
+          const encontrados = proveedoresPorClave.get(`${s.servicioId}_${claveDia}`);
+          return {
+            nombre: s.servicio.nombre,
+            proveedor: encontrados ? [...encontrados].join(', ') : null,
+          };
+        }),
       };
     });
   }
