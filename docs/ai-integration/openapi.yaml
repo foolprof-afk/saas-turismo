@@ -1,0 +1,667 @@
+openapi: 3.0.3
+info:
+  title: Turismo Asociados API (real, auditada)
+  version: "0.1.0"
+  description: >
+    Especificación de los endpoints REALMENTE implementados en backend/src, relevantes para la
+    integración de OpenClaw y un asistente GPT con el módulo de cotizaciones (marca Guatetur).
+    NO incluye endpoints propuestos/no implementados (ver AI_INTEGRATION_PLAN.md para esos).
+    Generada por auditoría de código (Fase A), sin ejecutar llamadas reales contra producción.
+servers:
+  - url: https://turismoasociados.online
+    description: Producción (sin prefijo /api)
+  - url: http://localhost:3000
+    description: Desarrollo local
+security:
+  - bearerAuth: []
+paths:
+  /auth/login:
+    post:
+      operationId: login
+      summary: Autenticación (JWT de sesión, no API key)
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string, format: email }
+                password: { type: string }
+                agenciaSlug: { type: string, description: "Opcional, desambigua si el email existe en varias agencias" }
+      responses:
+        "200":
+          description: Login exitoso
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  accessToken: { type: string }
+                  usuario:
+                    type: object
+                    properties:
+                      id: { type: string }
+                      nombre: { type: string }
+                      email: { type: string }
+                      rol: { type: string }
+                      agenciaId: { type: string }
+                      clienteId: { type: string, nullable: true }
+                      permisos: { type: object }
+                      agenciaEsPlataforma: { type: boolean }
+                      agenciaSlug: { type: string }
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /servicios:
+    get:
+      operationId: listServicios
+      summary: Listar/buscar catálogo de servicios
+      description: >
+        `q` (implementado en Fase B, gap G1) hace búsqueda libre case-insensitive en
+        nombre/descripcion o coincidencia exacta en palabrasClave.
+      parameters:
+        - name: q
+          in: query
+          schema: { type: string }
+        - name: skip
+          in: query
+          schema: { type: integer, default: 0 }
+        - name: limit
+          in: query
+          schema: { type: integer, default: 20 }
+      responses:
+        "200":
+          description: Array plano de servicios (no envuelto en items/total)
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Servicio" }
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+    post:
+      operationId: createServicio
+      summary: Crear servicio (mantenedor, no forma parte del flujo de IA)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateServicioDto" }
+      responses:
+        "201":
+          description: Servicio creado
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Servicio" }
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /servicios/{id}:
+    get:
+      operationId: getServicio
+      summary: Detalle de un servicio del catálogo
+      parameters:
+        - $ref: "#/components/parameters/IdPath"
+      responses:
+        "200":
+          description: Servicio encontrado
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Servicio" }
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    put:
+      operationId: updateServicio
+      summary: Actualizar servicio (mantenedor)
+      parameters:
+        - $ref: "#/components/parameters/IdPath"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateServicioDto" }
+      responses:
+        "200":
+          description: Servicio actualizado
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Servicio" }
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /clientes:
+    get:
+      operationId: listClientes
+      summary: Listar clientes (CRUD genérico, sin búsqueda por teléfono)
+      parameters:
+        - name: skip
+          in: query
+          schema: { type: integer, default: 0 }
+        - name: limit
+          in: query
+          schema: { type: integer, default: 20 }
+      responses:
+        "200":
+          description: Clientes de la agencia
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Cliente" }
+    post:
+      operationId: createCliente
+      summary: Crear cliente (sin deduplicación en servidor)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Cliente" }
+      responses:
+        "201":
+          description: Cliente creado
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Cliente" }
+
+  /clientes/{id}:
+    get:
+      operationId: getCliente
+      summary: Detalle de cliente
+      parameters:
+        - $ref: "#/components/parameters/IdPath"
+      responses:
+        "200":
+          description: Cliente encontrado
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Cliente" }
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /cotizaciones:
+    get:
+      operationId: listCotizaciones
+      summary: Listar cotizaciones con filtros y paginación
+      parameters:
+        - name: estado
+          in: query
+          schema: { type: string, enum: [PENDIENTE, CONFIRMADA, CANCELADA] }
+        - name: q
+          in: query
+          schema: { type: string }
+          description: Busca por código, pasajero responsable o teléfono; ignora el resto de filtros si se envía.
+        - name: vendedorId
+          in: query
+          schema: { type: string }
+        - name: clienteId
+          in: query
+          schema: { type: string }
+        - name: fechaInicio
+          in: query
+          schema: { type: string, format: date }
+        - name: fechaFin
+          in: query
+          schema: { type: string, format: date }
+        - name: sortBy
+          in: query
+          schema: { type: string, enum: [fecha, nombre] }
+        - name: sortDir
+          in: query
+          schema: { type: string, enum: [asc, desc] }
+        - name: page
+          in: query
+          schema: { type: integer, default: 1 }
+        - name: limit
+          in: query
+          schema: { type: integer, default: 20 }
+      responses:
+        "200":
+          description: Página de cotizaciones
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/Cotizacion" }
+                  total: { type: integer }
+    post:
+      operationId: createCotizacion
+      summary: Crear cotización (resuelve/crea cliente propio automáticamente)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateCotizacionDto" }
+      responses:
+        "201":
+          description: Cotización creada en estado PENDIENTE
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Cotizacion" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /cotizaciones/simular:
+    post:
+      operationId: simularPrecioCotizacion
+      summary: Simular el precio de una posible cotización, sin crear ningún registro
+      description: >
+        Implementado en Fase B (CotizacionesService.simularPrecio), reutiliza
+        resolverListaPrecio/resolverMoneda/construirItems — la misma lógica de precio que
+        createCotizacion, sin persistir nada. Disponible también para el rol catalogo_web.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SimularCotizacionDto" }
+      responses:
+        "200":
+          description: Desglose de precio simulado
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SimulacionPrecio" }
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /cotizaciones/{id}:
+    get:
+      operationId: getCotizacion
+      summary: Detalle de una cotización
+      parameters:
+        - $ref: "#/components/parameters/IdPath"
+      responses:
+        "200":
+          description: Cotización encontrada
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Cotizacion" }
+        "404":
+          $ref: "#/components/responses/NotFound"
+    patch:
+      operationId: updateCotizacion
+      summary: Actualizar cotización (solo mientras está PENDIENTE)
+      parameters:
+        - $ref: "#/components/parameters/IdPath"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateCotizacionDto" }
+      responses:
+        "200":
+          description: Cotización actualizada
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Cotizacion" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    delete:
+      operationId: deleteCotizacion
+      summary: Eliminar cotización (solo si nunca se confirmó como reserva)
+      parameters:
+        - $ref: "#/components/parameters/IdPath"
+      responses:
+        "200":
+          description: Cotización eliminada
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /cotizaciones/{id}/cancelar:
+    patch:
+      operationId: cancelarCotizacion
+      summary: Cancelar cotización
+      parameters:
+        - $ref: "#/components/parameters/IdPath"
+      responses:
+        "200":
+          description: Cotización cancelada
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Cotizacion" }
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /cotizaciones/{id}/confirmar:
+    patch:
+      operationId: confirmarCotizacion
+      summary: Confirmar cotización (la transforma en reserva real)
+      parameters:
+        - $ref: "#/components/parameters/IdPath"
+      responses:
+        "200":
+          description: Cotización confirmada, reserva creada
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Cotizacion" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /cotizaciones/{id}/enlace:
+    get:
+      operationId: generarEnlaceCotizacion
+      summary: Generar/obtener el enlace público oficial de la cotización
+      parameters:
+        - $ref: "#/components/parameters/IdPath"
+      responses:
+        "200":
+          description: Enlace público (válido 90 días)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  url: { type: string, format: uri }
+                  titulo: { type: string }
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /cotizacion-cliente/publico/{token}:
+    get:
+      operationId: getCotizacionPublica
+      summary: Vista pública de una cotización (sin autenticación)
+      security: []
+      parameters:
+        - name: token
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Cotización pública
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Cotizacion" }
+        "401":
+          description: Enlace inválido o expirado
+
+  /cotizacion-cliente/publico/{token}/confirmar:
+    post:
+      operationId: confirmarCotizacionPublica
+      summary: El cliente final confirma su propia cotización desde el enlace público
+      security: []
+      parameters:
+        - name: token
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                aceptaCondiciones: { type: boolean }
+      responses:
+        "200":
+          description: Cotización confirmada
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Cotizacion" }
+        "400":
+          description: No se aceptaron las condiciones
+
+  /monedas:
+    get:
+      operationId: listMonedas
+      summary: Listar monedas de la agencia
+      responses:
+        "200":
+          description: Monedas
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Moneda" }
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  parameters:
+    IdPath:
+      name: id
+      in: path
+      required: true
+      schema: { type: string }
+  responses:
+    Unauthorized:
+      description: Sin token, token inválido/expirado o usuario inactivo
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Forbidden:
+      description: Rol o visibilidad insuficiente
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    NotFound:
+      description: No existe o no pertenece a la agencia del usuario autenticado
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    BadRequest:
+      description: Validación o regla de negocio
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+  schemas:
+    Error:
+      type: object
+      properties:
+        statusCode: { type: integer }
+        timestamp: { type: string, format: date-time }
+        message:
+          oneOf:
+            - type: string
+            - type: array
+              items: { type: string }
+    Moneda:
+      type: object
+      properties:
+        id: { type: string }
+        codigo: { type: string }
+        simbolo: { type: string }
+        tasaCambio: { type: string }
+        esPrincipal: { type: boolean }
+    Cliente:
+      type: object
+      properties:
+        id: { type: string }
+        agenciaId: { type: string }
+        nombre: { type: string }
+        telefono: { type: string, nullable: true }
+        email: { type: string, nullable: true }
+        documento: { type: string, nullable: true }
+    Servicio:
+      type: object
+      properties:
+        id: { type: string }
+        nombre: { type: string }
+        descripcion: { type: string, nullable: true }
+        precioBase: { type: string }
+        precioCosto: { type: string, nullable: true }
+        monedaId: { type: string }
+        moneda: { $ref: "#/components/schemas/Moneda" }
+        duracionMin: { type: integer, nullable: true }
+        capacidadMax: { type: integer, nullable: true, description: "Existe en el modelo; NO se valida contra reservas (no es disponibilidad real)." }
+        estado: { type: string, enum: [ACTIVO, INACTIVO] }
+        estadoPublicacion: { type: string, enum: [PUBLICO, PRIVADO] }
+        palabrasClave:
+          type: array
+          items: { type: string }
+        puntoRecogidaId: { type: string, nullable: true }
+        rutaId: { type: string, nullable: true }
+    CreateServicioDto:
+      type: object
+      required: [proveedorId, tipoServicioId, nombre, precioBase, monedaId]
+      properties:
+        proveedorId: { type: string }
+        tipoServicioId: { type: string }
+        nombre: { type: string }
+        descripcion: { type: string }
+        capacidadMax: { type: integer }
+        duracionMin: { type: integer }
+        precioBase: { type: number }
+        precioCosto: { type: number }
+        monedaId: { type: string }
+        rutaId: { type: string }
+        puntoRecogidaId: { type: string }
+        impuestoIds:
+          type: array
+          items: { type: string }
+        palabrasClave:
+          type: array
+          items: { type: string }
+        fotoUrl: { type: string }
+        estadoPublicacion: { type: string, enum: [PUBLICO, PRIVADO] }
+        asociadoIds:
+          type: array
+          items: { type: string }
+        estado: { type: string, enum: [ACTIVO, INACTIVO] }
+    CotizacionItemDto:
+      type: object
+      required: [servicioId]
+      properties:
+        servicioId: { type: string }
+        fecha: { type: string, format: date }
+        precioUnitario: { type: number, minimum: 0 }
+        cantidad: { type: integer, minimum: 1 }
+    CreateCotizacionDto:
+      type: object
+      required: [cantidadPersonas, pasajeroResponsable, fechaServicio, items]
+      properties:
+        cantidadPersonas: { type: integer, minimum: 1 }
+        pasajeroResponsable: { type: string }
+        fechaServicio: { type: string, format: date }
+        documentoResponsable: { type: string }
+        telefonoResponsable: { type: string }
+        emailResponsable: { type: string, format: email, description: "Obligatorio si el rol es catalogo_web" }
+        notas: { type: string }
+        listaPrecioId: { type: string, nullable: true }
+        monedaId: { type: string, nullable: true }
+        items:
+          type: array
+          minItems: 1
+          items: { $ref: "#/components/schemas/CotizacionItemDto" }
+    SimularCotizacionDto:
+      type: object
+      required: [cantidadPersonas, fechaServicio, items]
+      properties:
+        cantidadPersonas: { type: integer, minimum: 1 }
+        fechaServicio: { type: string, format: date }
+        listaPrecioId: { type: string, nullable: true }
+        monedaId: { type: string, nullable: true, description: "Moneda de presentación del total" }
+        items:
+          type: array
+          minItems: 1
+          items: { $ref: "#/components/schemas/CotizacionItemDto" }
+    SimulacionPrecio:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            properties:
+              servicioId: { type: string }
+              servicioNombre: { type: string, nullable: true }
+              cantidad: { type: integer }
+              precioUnitario: { type: number }
+              moneda:
+                type: object
+                properties:
+                  codigo: { type: string }
+                  simbolo: { type: string }
+              subtotal: { type: number }
+              subtotalConvertido: { type: number, nullable: true }
+        moneda:
+          type: object
+          nullable: true
+          properties:
+            id: { type: string }
+            codigo: { type: string }
+            simbolo: { type: string }
+        total: { type: number }
+        nota: { type: string }
+    Cotizacion:
+      type: object
+      properties:
+        id: { type: string }
+        codigoCotizacion: { type: string }
+        estado: { type: string, enum: [PENDIENTE, CONFIRMADA, CANCELADA] }
+        cantidadPersonas: { type: integer }
+        pasajeroResponsable: { type: string }
+        telefonoResponsable: { type: string, nullable: true }
+        documentoResponsable: { type: string, nullable: true }
+        emailResponsable: { type: string, nullable: true }
+        fechaServicio: { type: string, format: date-time }
+        notas: { type: string, nullable: true }
+        origen: { type: string, enum: [BACK_OFFICE, AUTOSERVICIO_WEB] }
+        cliente: { $ref: "#/components/schemas/Cliente" }
+        vendedor:
+          type: object
+          properties:
+            id: { type: string }
+            nombre: { type: string }
+        moneda: { $ref: "#/components/schemas/Moneda" }
+        reserva:
+          type: object
+          nullable: true
+          properties:
+            id: { type: string }
+            codigoReserva: { type: string }
+        items:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: string }
+              servicioId: { type: string }
+              servicio:
+                type: object
+                properties:
+                  nombre: { type: string }
+              fecha: { type: string, format: date-time }
+              cantidad: { type: integer }
+              precioUnitario: { type: string }
+              moneda: { $ref: "#/components/schemas/Moneda" }
+        historial:
+          type: array
+          items:
+            type: object
+            properties:
+              descripcion: { type: string }
+              fecha: { type: string, format: date-time }
+              usuario:
+                type: object
+                nullable: true
+                properties:
+                  nombre: { type: string }

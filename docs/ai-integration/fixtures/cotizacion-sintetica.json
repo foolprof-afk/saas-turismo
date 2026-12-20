@@ -1,0 +1,10 @@
+{
+  "cantidadPersonas": 2,
+  "pasajeroResponsable": "Cliente Prueba Sintetico",
+  "telefonoResponsable": "+502 0000-0000",
+  "fechaServicio": "2027-01-15",
+  "notas": "FIXTURE-TEST-no-usar-en-produccion",
+  "items": [
+    { "servicioId": "REEMPLAZAR-CON-UN-SERVICIO-SINTETICO-DE-STAGING", "fecha": "2027-01-15", "cantidad": 2 }
+  ]
+}

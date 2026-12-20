@@ -1,0 +1,179 @@
+openapi: 3.0.3
+info:
+  title: Turismo Asociados — Catálogo (solo lectura, para GPT Actions)
+  version: "0.1.0"
+  description: >
+    Subconjunto reducido de openapi.yaml, SOLO operaciones de lectura del catálogo, para cumplir
+    la Sección 7 del encargo ("GPT inicialmente solo lectura de catálogo"). No incluye
+    cotizaciones, clientes ni ninguna operación de escritura. Pensado para importarse como
+    "Action" de un GPT, sujeto a verificar el mecanismo de autenticación disponible según el plan
+    de cuenta de OpenAI vigente (ver GPT_SETUP.md — no se asume que la importación directa de
+    OpenAPI esté disponible sin confirmarlo primero).
+servers:
+  - url: https://turismoasociados.online
+security:
+  - bearerAuth: []
+paths:
+  /servicios:
+    get:
+      operationId: listServicios
+      summary: Buscar/listar catálogo de servicios activos y públicos (search_services)
+      description: >
+        Con un usuario de rol catalogo_web (de solo lectura, ver GPT_SETUP.md) el servidor filtra
+        automáticamente a estado=ACTIVO y estadoPublicacion=PUBLICO. El parámetro `q` (gap G1,
+        implementado en Fase B) hace búsqueda libre case-insensitive en nombre/descripcion, o
+        coincidencia exacta en palabrasClave; se combina siempre con el filtro de catálogo.
+      parameters:
+        - name: q
+          in: query
+          description: Búsqueda libre por nombre, descripción o palabra clave (ej. "Lanquín", "Tikal")
+          schema: { type: string }
+        - name: limit
+          in: query
+          schema: { type: integer, default: 100, maximum: 500 }
+        - name: skip
+          in: query
+          schema: { type: integer, default: 0 }
+      responses:
+        "200":
+          description: Servicios del catálogo público
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/ServicioPublico" }
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /servicios/{id}:
+    get:
+      operationId: getServicio
+      summary: Detalle de un servicio del catálogo público
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Servicio encontrado
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ServicioPublico" }
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /cotizaciones/simular:
+    post:
+      operationId: simularPrecioCotizacion
+      summary: Simular el precio de una posible cotización, sin crear ningún registro (get_service_price)
+      description: >
+        Implementado en Fase B (CotizacionesService.simularPrecio, reutiliza
+        resolverListaPrecio/resolverMoneda/construirItems, los mismos que usa la creación real de
+        cotizaciones — no duplica la fórmula de precio). No persiste nada en la base de datos;
+        el usuario catalogo_web tiene permiso porque es de solo consulta. El precio final al
+        crear la cotización real puede diferir si cambia precioBase o la lista de precios.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SimularCotizacionDto" }
+      responses:
+        "200":
+          description: Desglose de precio simulado
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SimulacionPrecio" }
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /monedas:
+    get:
+      operationId: listMonedas
+      summary: Listar monedas de la agencia (para mostrar precios con su código/símbolo correcto)
+      responses:
+        "200":
+          description: Monedas
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Moneda" }
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: >
+        JWT de un usuario de rol catalogo_web dedicado, de solo lectura (ver GPT_SETUP.md). No
+        existe mecanismo de API key: es un JWT humano con permisos mínimos. Debe rotarse
+        periódicamente (expira según JWT_EXPIRES_IN, no hay refresh token).
+  responses:
+    Unauthorized:
+      description: Token ausente, inválido, expirado o usuario inactivo
+    NotFound:
+      description: No existe o no está publicado
+  schemas:
+    Moneda:
+      type: object
+      properties:
+        codigo: { type: string }
+        simbolo: { type: string }
+        tasaCambio: { type: string }
+    SimularCotizacionDto:
+      type: object
+      required: [cantidadPersonas, fechaServicio, items]
+      properties:
+        cantidadPersonas: { type: integer, minimum: 1 }
+        fechaServicio: { type: string, format: date }
+        listaPrecioId: { type: string, nullable: true }
+        monedaId: { type: string, nullable: true, description: "Moneda de presentación del total" }
+        items:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            required: [servicioId]
+            properties:
+              servicioId: { type: string }
+              fecha: { type: string, format: date, nullable: true }
+              cantidad: { type: integer, minimum: 1, nullable: true }
+    SimulacionPrecio:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            properties:
+              servicioId: { type: string }
+              servicioNombre: { type: string, nullable: true }
+              cantidad: { type: integer }
+              precioUnitario: { type: number }
+              moneda: { $ref: "#/components/schemas/Moneda" }
+              subtotal: { type: number }
+              subtotalConvertido: { type: number, nullable: true }
+        moneda: { $ref: "#/components/schemas/Moneda" }
+        total: { type: number }
+        nota: { type: string }
+    ServicioPublico:
+      type: object
+      description: >
+        Nunca incluir precioCosto (costo interno al proveedor) en este esquema de solo lectura
+        aunque el backend lo devuelva — filtrar antes de exponerlo al GPT si se usa un proxy; si
+        se consume la API directo, instruir al asistente para que jamás repita ese campo al
+        cliente (ver GPT_INSTRUCTIONS.md).
+      properties:
+        id: { type: string }
+        nombre: { type: string }
+        descripcion: { type: string, nullable: true }
+        precioBase: { type: string }
+        monedaId: { type: string }
+        moneda: { $ref: "#/components/schemas/Moneda" }
+        duracionMin: { type: integer, nullable: true }
+        palabrasClave:
+          type: array
+          items: { type: string }
+        estadoPublicacion: { type: string, enum: [PUBLICO] }
