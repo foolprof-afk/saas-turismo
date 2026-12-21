@@ -58,8 +58,24 @@ export class ServiciosService {
     };
   }
 
-  findAll(agenciaId: string, skip = 0, take = 20, rol?: string, q?: string) {
-    return this.prisma.servicio.findMany({
+  /**
+   * 'catalogo_web' es un rol de solo lectura pensado para consumo externo (Front Office, GPT
+   * Actions vía docs/ai-integration): nunca debe ver `precioCosto` (lo que la agencia paga al
+   * proveedor) ni el `proveedor` en sí (identidad/contacto del proveedor es información comercial
+   * interna, no del cliente final). Cualquier otro rol (uso interno del Back Office) sigue viendo
+   * el servicio completo, sin cambios.
+   */
+  private sanitizarParaCatalogoWeb<T extends { precioCosto?: unknown; proveedorId?: unknown; proveedor?: unknown }>(
+    servicio: T,
+    rol?: string,
+  ): T {
+    if (rol !== 'catalogo_web') return servicio;
+    const { precioCosto, proveedorId, proveedor, ...resto } = servicio as Record<string, unknown>;
+    return resto as T;
+  }
+
+  async findAll(agenciaId: string, skip = 0, take = 20, rol?: string, q?: string) {
+    const servicios = await this.prisma.servicio.findMany({
       where: { AND: [this.whereCatalogo(agenciaId, rol), this.whereBusqueda(q)] },
       include: {
         proveedor: true,
@@ -72,6 +88,7 @@ export class ServiciosService {
       take,
       orderBy: { nombre: 'asc' },
     });
+    return servicios.map((servicio) => this.sanitizarParaCatalogoWeb(servicio, rol));
   }
 
   async findOne(agenciaId: string, id: string, rol?: string) {
@@ -86,7 +103,7 @@ export class ServiciosService {
       },
     });
     if (!servicio) throw new NotFoundException('Servicio no encontrado');
-    return servicio;
+    return this.sanitizarParaCatalogoWeb(servicio, rol);
   }
 
   /**
