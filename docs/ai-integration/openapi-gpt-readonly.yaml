@@ -1,16 +1,20 @@
 openapi: 3.0.3
 info:
-  title: Turismo Asociados — Catálogo (solo lectura, para GPT Actions)
-  version: "0.1.0"
+  title: Turismo Asociados — Catálogo (solo lectura, ENTORNO DE STAGING)
+  version: "0.2.0"
   description: >
-    Subconjunto reducido de openapi.yaml, SOLO operaciones de lectura del catálogo, para cumplir
-    la Sección 7 del encargo ("GPT inicialmente solo lectura de catálogo"). No incluye
-    cotizaciones, clientes ni ninguna operación de escritura. Pensado para importarse como
-    "Action" de un GPT, sujeto a verificar el mecanismo de autenticación disponible según el plan
-    de cuenta de OpenAI vigente (ver GPT_SETUP.md — no se asume que la importación directa de
-    OpenAPI esté disponible sin confirmarlo primero).
+    ENTORNO DE PRUEBAS, NO PRODUCCIÓN. Verificado el 2026-12-23: estos son los únicos endpoints
+    efectivamente operativos y probados contra /staging-ai (backend de staging, Postgres propio,
+    solo datos de catálogo clonados — sin reservas/clientes/pagos reales). No incluye cotizaciones
+    reales, clientes ni ninguna operación de escritura: POST /cotizaciones (que sí crea un
+    registro real) existe en el backend pero deliberadamente NO se expone aquí, solo
+    /cotizaciones/simular, que no persiste nada. El rol catalogo_web ya no puede ver precioCosto
+    ni datos del proveedor (filtrado server-side, ver ServicioPublico más abajo). La ruta base
+    /servicios anteriormente documentada contra el dominio raíz era incorrecta: nginx en
+    producción solo expone /api/ y /, por eso aquí se usa el prefijo /staging-ai/.
 servers:
-  - url: https://turismoasociados.online
+  - url: https://turismoasociados.online/staging-ai
+    description: Backend de STAGING (aislado de producción, datos de catálogo clonados)
 security:
   - bearerAuth: []
 paths:
@@ -107,9 +111,14 @@ components:
       scheme: bearer
       bearerFormat: JWT
       description: >
-        JWT de un usuario de rol catalogo_web dedicado, de solo lectura (ver GPT_SETUP.md). No
-        existe mecanismo de API key: es un JWT humano con permisos mínimos. Debe rotarse
-        periódicamente (expira según JWT_EXPIRES_IN, no hay refresh token).
+        JWT del usuario catalogo_web de STAGING, de solo lectura + simulación. No hay endpoint de
+        login en este spec a propósito: el token se genera UNA VEZ por el administrador (fuera de
+        este documento, nunca por escrito aquí) y se pega como "API Key" tipo Bearer en la
+        configuración de la Action/Tool del GPT u OpenClaw — no es un flujo OAuth ni hay refresh
+        token. Expira en 180 días (JWT_EXPIRES_IN del backend de staging). Revocación: el backend
+        revalida el estado del usuario en CADA request (JwtStrategy.validate), así que poner
+        estado=INACTIVO en ese usuario invalida instantáneamente el token, sin esperar a que
+        expire ni tocar ninguna infraestructura nueva.
   responses:
     Unauthorized:
       description: Token ausente, inválido, expirado o usuario inactivo
@@ -161,10 +170,11 @@ components:
     ServicioPublico:
       type: object
       description: >
-        Nunca incluir precioCosto (costo interno al proveedor) en este esquema de solo lectura
-        aunque el backend lo devuelva — filtrar antes de exponerlo al GPT si se usa un proxy; si
-        se consume la API directo, instruir al asistente para que jamás repita ese campo al
-        cliente (ver GPT_INSTRUCTIONS.md).
+        Verificado el 2026-12-23: precioCosto y proveedor/proveedorId ya NO están presentes en la
+        respuesta para el rol catalogo_web (ServiciosService.sanitizarParaCatalogoWeb los quita
+        server-side antes de responder, no depende de que el GPT los ignore). "descripcion" es
+        texto libre: horarios, inclusiones y exclusiones viajan embebidos ahí como texto, no como
+        campos estructurados independientes — no existen en el modelo de datos actual.
       properties:
         id: { type: string }
         nombre: { type: string }
